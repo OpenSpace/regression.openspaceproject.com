@@ -11,7 +11,7 @@ import '@mantine/notifications/styles.css';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider defaultColorScheme={'dark'}>
-      <Notifications position={'top-right'} />
+      <Notifications position={'bottom-right'} />
       <App />
     </MantineProvider>
   </StrictMode>
