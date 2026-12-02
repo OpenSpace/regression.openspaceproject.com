@@ -553,6 +553,7 @@ export default function Home() {
             verticalSpacing={4}
             withTableBorder
             withColumnBorders
+            stickyHeader
             style={{ minWidth: '1200px' }}
           >
             <Table.Thead>
