@@ -23,6 +23,15 @@ export interface TestRecord extends TestKey {
   data: TestData[];
 }
 
+/// The results of the same test on all hardware that has run it
+export interface TestGroup {
+  application: string;
+  group: string;
+  name: string;
+  /// The records of the test, one per hardware, sorted by hardware
+  records: TestRecord[];
+}
+
 /// An application that submits tests to the server
 export interface Application {
   name: string;
@@ -40,13 +49,9 @@ export interface AppConfig {
 }
 
 export type SortColumn =
-  | 'pixelError'
-  | 'timing'
-  | 'commitHash'
-  | 'timeStamp'
-  | 'application'
-  | 'group'
-  | 'name'
-  | 'hardware';
+  'pixelError' | 'timing' | 'commitHash' | 'timeStamp' | 'application' | 'group' | 'name';
 
 export type SortDirection = 'asc' | 'desc';
+
+/// The images that are stored for each test run
+export type ResultImage = 'candidate' | 'reference' | 'difference';

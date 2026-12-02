@@ -31,7 +31,8 @@ export function ImageThumbnail({
     <Anchor
       href={resultUrl(type, test, timestamp, revision, image)}
       target={'_blank'}
-      style={badge ? { display: 'block', position: 'relative' } : undefined}
+      // The link is as wide as the image so that it follows the text alignment of its cell
+      style={{ display: 'inline-block', verticalAlign: 'top', position: 'relative' }}
       onClick={stopPropagation ? (e: React.MouseEvent) => e.stopPropagation() : undefined}
       onKeyDown={
         stopPropagation ? (e: React.KeyboardEvent) => e.stopPropagation() : undefined

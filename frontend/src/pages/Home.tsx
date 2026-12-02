@@ -1,39 +1,41 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ActionIcon,
   Alert,
   Anchor,
   Box,
   Button,
   Center,
-  Checkbox,
   Group,
   Loader,
   Modal,
   PasswordInput,
   ScrollArea,
+  SegmentedControl,
   Select,
+  Stack,
   Table,
   Text,
-  TextInput,
-  Title
+  Title,
+  Tooltip
 } from '@mantine/core';
+import { useHotkeys } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 
 import { errorMessage, fetchConfig, fetchJson } from '../api';
 import { CopyLinkButton } from '../components/CopyLinkButton';
 import { SortableHeader } from '../components/SortableHeader';
+import { TestGroupRows } from '../components/TestGroupRows';
 import { TestHistory } from '../components/TestHistory';
-import { TestRow } from '../components/TestRow';
 import {
   type AppConfig,
+  type ResultImage,
   type SortColumn,
   type SortDirection,
   type TestKey,
   type TestRecord
 } from '../types';
-import { sortRecords, testLink } from '../utils';
+import { groupRecords, sortGroups, testLink } from '../utils';
 
 /**
  * The key under which the admin token is kept in the session storage, so that it survives
@@ -46,6 +48,30 @@ function readStoredToken(): string {
     return sessionStorage.getItem(AdminTokenKey) ?? '';
   } catch {
     return '';
+  }
+}
+
+/**
+ * The key under which the image type that is shown in the table is kept in the local
+ * storage, so that it is remembered between visits
+ */
+const ImageTypeKey = 'imageType';
+
+/**
+ * The image types that can be shown in the table, in the order of their keyboard shortcuts
+ */
+const ImageTypes: { value: ResultImage; label: string }[] = [
+  { value: 'candidate', label: 'Candidate' },
+  { value: 'reference', label: 'Reference' },
+  { value: 'difference', label: 'Difference' }
+];
+
+function readStoredImageType(): ResultImage {
+  try {
+    const stored = localStorage.getItem(ImageTypeKey);
+    return ImageTypes.find((t) => t.value === stored)?.value ?? 'difference';
+  } catch {
+    return 'difference';
   }
 }
 
@@ -70,15 +96,48 @@ function sameTest(a: TestKey, b: TestKey): boolean {
 
 /**
  * The state of the page that is stored in the URL. A link to a single test uses the
- * `application`, `group`, `name`, and `hardware` parameters; the filters use `app`, `hw`,
- * `groupFilter`, and `nameFilter`.
+ * `application`, `group`, `name`, and `hardware` parameters; the filters use `app`,
+ * `groupFilter`, `nameFilter`, and `hardwareFilter`.
  */
 interface UrlState {
   test: TestKey | null;
   application: string | null;
-  hardware: string[];
-  groupFilter: string;
-  nameFilter: string;
+  groupFilter: string | null;
+  nameFilter: string | null;
+  hardwareFilter: string | null;
+}
+
+/**
+ * The selected value of each filter column, `null` if the column is not filtered
+ */
+type Filters = Record<keyof TestKey, string | null>;
+
+function matchesFilters(
+  record: TestRecord,
+  filters: Filters,
+  ignore?: keyof TestKey
+): boolean {
+  return (Object.keys(filters) as (keyof TestKey)[]).every(
+    (key) => key === ignore || !filters[key] || record[key] === filters[key]
+  );
+}
+
+/**
+ * Returns the sorted unique values of the `key` column among the records that match the
+ * other filters, always including the currently selected value so that it stays visible
+ * even if no record has it anymore.
+ */
+function filterOptions(
+  records: TestRecord[],
+  filters: Filters,
+  key: keyof TestKey
+): string[] {
+  const values = new Set(
+    records.filter((r) => matchesFilters(r, filters, key)).map((r) => r[key])
+  );
+  const selected = filters[key];
+  if (selected) values.add(selected);
+  return [...values].sort((a, b) => a.localeCompare(b));
 }
 
 function readUrlState(params: URLSearchParams): UrlState {
@@ -95,13 +154,9 @@ function readUrlState(params: URLSearchParams): UrlState {
     test: test,
     // Older links used the `application` and `hardware` parameters as filters
     application: params.get('app') ?? (test ? null : application),
-    hardware: params.has('hw')
-      ? params.getAll('hw')
-      : test
-        ? []
-        : params.getAll('hardware'),
-    groupFilter: params.get('groupFilter') ?? '',
-    nameFilter: params.get('nameFilter') ?? ''
+    groupFilter: params.get('groupFilter') || null,
+    nameFilter: params.get('nameFilter') || null,
+    hardwareFilter: params.get('hardwareFilter') || (test ? null : hardware)
   };
 }
 
@@ -119,15 +174,32 @@ export default function Home() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
 
-  const [defaultHardware, setDefaultHardware] = useState<string[]>([]);
-  const [selectedHardware, setSelectedHardware] = useState<Set<string>>(new Set());
-  const [selectedApplication, setSelectedApplication] = useState('all');
+  const [applicationFilter, setApplicationFilter] = useState<string | null>(null);
   const [adminToken, setAdminToken] = useState(readStoredToken);
   const [selectedRecord, setSelectedRecord] = useState<TestRecord | null>(null);
   const [sortCol, setSortCol] = useState<SortColumn>('pixelError');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
-  const [groupFilter, setGroupFilter] = useState(initialUrl.groupFilter);
-  const [nameFilter, setNameFilter] = useState(initialUrl.nameFilter);
+  const [groupFilter, setGroupFilter] = useState<string | null>(initialUrl.groupFilter);
+  const [nameFilter, setNameFilter] = useState<string | null>(initialUrl.nameFilter);
+  const [hardwareFilter, setHardwareFilter] = useState<string | null>(
+    initialUrl.hardwareFilter
+  );
+  const [imageType, setImageType] = useState<ResultImage>(readStoredImageType);
+
+  // The number keys select the image type; the hotkeys are ignored while typing in inputs.
+  // A focused table row is blurred as the key press would otherwise make the browser show
+  // its focus ring
+  useHotkeys(
+    ImageTypes.map((t, i) => [
+      String(i + 1),
+      () => {
+        if (document.activeElement instanceof HTMLTableRowElement) {
+          document.activeElement.blur();
+        }
+        setImageType(t.value);
+      }
+    ])
+  );
 
   // Shows the loaded configuration and test records and applies the state from the URL
   const showData = useCallback(
@@ -135,16 +207,9 @@ export default function Home() {
       setConfig(cfg);
       setRecords(data);
 
-      const hardwares = [...new Set(data.map((r) => r.hardware))].sort();
-      const preferred = hardwares.filter((hw) => cfg.preferredHardware.includes(hw));
-      const defaults = preferred.length > 0 ? preferred : hardwares;
-      const fromUrl = initialUrl.hardware.filter((hw) => hardwares.includes(hw));
-      setDefaultHardware(defaults);
-      setSelectedHardware(new Set(fromUrl.length > 0 ? fromUrl : defaults));
-
       const { application } = initialUrl;
       const known = cfg.applications.some((app) => app.name === application);
-      setSelectedApplication(application && known ? application : 'all');
+      setApplicationFilter(application && known ? application : null);
 
       const { test } = initialUrl;
       if (test) {
@@ -185,21 +250,10 @@ export default function Home() {
     if (loading) return;
 
     const params = new URLSearchParams();
-    if (selectedApplication !== 'all') {
-      params.set('app', selectedApplication);
-    }
-    const hardware = [...selectedHardware].sort();
-    const isDefault =
-      hardware.length === defaultHardware.length &&
-      hardware.every((hw) => defaultHardware.includes(hw));
-    if (!isDefault) {
-      if (hardware.length === 0) {
-        params.set('hw', '');
-      }
-      hardware.forEach((hw) => params.append('hw', hw));
-    }
+    if (applicationFilter) params.set('app', applicationFilter);
     if (groupFilter) params.set('groupFilter', groupFilter);
     if (nameFilter) params.set('nameFilter', nameFilter);
+    if (hardwareFilter) params.set('hardwareFilter', hardwareFilter);
     if (selectedRecord) {
       params.set('application', selectedRecord.application);
       params.set('group', selectedRecord.group);
@@ -212,11 +266,10 @@ export default function Home() {
     }
   }, [
     loading,
-    selectedApplication,
-    selectedHardware,
-    defaultHardware,
+    applicationFilter,
     groupFilter,
     nameFilter,
+    hardwareFilter,
     selectedRecord,
     searchParams,
     setSearchParams
@@ -234,13 +287,17 @@ export default function Home() {
     }
   }, [adminToken]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(ImageTypeKey, imageType);
+    } catch {
+      // The local storage is not available, the image type is only kept in memory
+    }
+  }, [imageType]);
+
   const repositories = useMemo(
     () => new Map(config.applications.map((app) => [app.name, app.repository])),
     [config]
-  );
-  const allHardware = useMemo(
-    () => [...new Set(records.map((r) => r.hardware))].sort(),
-    [records]
   );
 
   function handleSort(column: SortColumn) {
@@ -248,18 +305,6 @@ export default function Home() {
       column === sortCol ? (prev === 'asc' ? 'desc' : 'asc') : 'asc'
     );
     setSortCol(column);
-  }
-
-  function toggleHardware(hw: string) {
-    setSelectedHardware((prev) => {
-      const next = new Set(prev);
-      if (next.has(hw)) {
-        next.delete(hw);
-      } else {
-        next.add(hw);
-      }
-      return next;
-    });
   }
 
   async function refreshRecords() {
@@ -373,48 +418,57 @@ export default function Home() {
     return true;
   }
 
-  const visibleRecords = useMemo(
-    () =>
-      sortRecords(records, sortCol, sortDir).filter((r) => {
-        if (selectedApplication !== 'all' && r.application !== selectedApplication)
-          return false;
-        if (!selectedHardware.has(r.hardware)) return false;
-        if (groupFilter && !r.group.toLowerCase().includes(groupFilter.toLowerCase()))
-          return false;
-        if (nameFilter && !r.name.toLowerCase().includes(nameFilter.toLowerCase()))
-          return false;
-        return true;
-      }),
-    [
-      records,
-      sortCol,
-      sortDir,
-      selectedApplication,
-      selectedHardware,
-      groupFilter,
-      nameFilter
-    ]
+  const filters = useMemo<Filters>(
+    () => ({
+      application: applicationFilter,
+      group: groupFilter,
+      name: nameFilter,
+      hardware: hardwareFilter
+    }),
+    [applicationFilter, groupFilter, nameFilter, hardwareFilter]
   );
 
-  function filterInput(value: string, setValue: (value: string) => void, label: string) {
+  const visibleGroups = useMemo(() => {
+    const filtered = records.filter((r) => matchesFilters(r, filters));
+    return sortGroups(groupRecords(filtered), sortCol, sortDir);
+  }, [records, sortCol, sortDir, filters]);
+
+  // The options of each filter are the values that exist given the other filters
+  const groupOptions = useMemo(
+    () => filterOptions(records, filters, 'group'),
+    [records, filters]
+  );
+  const nameOptions = useMemo(
+    () => filterOptions(records, filters, 'name'),
+    [records, filters]
+  );
+  const hardwareOptions = useMemo(
+    () => filterOptions(records, filters, 'hardware'),
+    [records, filters]
+  );
+  const applicationOptions = useMemo(
+    () => config.applications.map((app) => app.name),
+    [config]
+  );
+
+  function filterSelect(
+    value: string | null,
+    setValue: (value: string | null) => void,
+    options: string[],
+    label: string
+  ) {
     return (
-      <TextInput
-        placeholder={'Filter...'}
+      <Select
+        placeholder={'All'}
         aria-label={label}
+        data={options}
         value={value}
-        onChange={(e) => setValue(e.target.value)}
-        rightSection={
-          value && (
-            <ActionIcon
-              onClick={() => setValue('')}
-              size={'xs'}
-              variant={'subtle'}
-              aria-label={`Clear ${label.toLowerCase()}`}
-            >
-              <Text size={'xs'}>×</Text>
-            </ActionIcon>
-          )
-        }
+        onChange={setValue}
+        searchable
+        clearable
+        nothingFoundMessage={'No matches'}
+        maxDropdownHeight={400}
+        comboboxProps={{ width: 'max-content', position: 'bottom-start' }}
       />
     );
   }
@@ -468,43 +522,8 @@ export default function Home() {
         </Group>
       </Box>
 
-      {/* Controls */}
-      <Group
-        p={'md'}
-        gap={'sm'}
-        align={'center'}
-        wrap={'wrap'}
-        style={{
-          backgroundColor: 'var(--mantine-color-dark-6)',
-          borderBottom: '1px solid var(--mantine-color-dark-4)'
-        }}
-      >
-        <Text fw={600}>Application:</Text>
-        <Select
-          size={'xs'}
-          w={200}
-          aria-label={'Application'}
-          data={[
-            { value: 'all', label: 'All' },
-            ...config.applications.map((app) => ({ value: app.name, label: app.name }))
-          ]}
-          value={selectedApplication}
-          allowDeselect={false}
-          onChange={(val) => setSelectedApplication(val ?? 'all')}
-        />
-        <Text fw={600}>Hardware:</Text>
-        {allHardware.map((hw) => (
-          <Checkbox
-            key={hw}
-            label={hw}
-            checked={selectedHardware.has(hw)}
-            onChange={() => toggleHardware(hw)}
-          />
-        ))}
-      </Group>
-
       {/* Test records table */}
-      {/* The table fills the remaining height below the header and the controls */}
+      {/* The table fills the remaining height below the header */}
       <ScrollArea offsetScrollbars style={{ flex: 1, minHeight: 0 }}>
         {loading && (
           <Center p={'xl'}>
@@ -534,7 +553,6 @@ export default function Home() {
             verticalSpacing={4}
             withTableBorder
             withColumnBorders
-            striped
             style={{ minWidth: '1200px' }}
           >
             <Table.Thead>
@@ -545,6 +563,7 @@ export default function Home() {
                   onSort={handleSort}
                   activeColumn={sortCol}
                   direction={sortDir}
+                  w={75}
                 />
                 <SortableHeader
                   sortKey={'application'}
@@ -552,6 +571,13 @@ export default function Home() {
                   onSort={handleSort}
                   activeColumn={sortCol}
                   direction={sortDir}
+                  w={150}
+                  filter={filterSelect(
+                    applicationFilter,
+                    setApplicationFilter,
+                    applicationOptions,
+                    'Application filter'
+                  )}
                 />
                 <SortableHeader
                   sortKey={'group'}
@@ -560,7 +586,12 @@ export default function Home() {
                   activeColumn={sortCol}
                   direction={sortDir}
                   w={160}
-                  filter={filterInput(groupFilter, setGroupFilter, 'Group filter')}
+                  filter={filterSelect(
+                    groupFilter,
+                    setGroupFilter,
+                    groupOptions,
+                    'Group filter'
+                  )}
                 />
                 <SortableHeader
                   sortKey={'name'}
@@ -569,15 +600,27 @@ export default function Home() {
                   activeColumn={sortCol}
                   direction={sortDir}
                   w={160}
-                  filter={filterInput(nameFilter, setNameFilter, 'Name filter')}
+                  filter={filterSelect(
+                    nameFilter,
+                    setNameFilter,
+                    nameOptions,
+                    'Name filter'
+                  )}
                 />
-                <SortableHeader
-                  sortKey={'hardware'}
-                  label={'Hardware'}
-                  onSort={handleSort}
-                  activeColumn={sortCol}
-                  direction={sortDir}
-                />
+                <Table.Th>
+                  <Stack gap={0}>
+                    <Text inherit style={{ whiteSpace: 'nowrap' }}>
+                      Hardware
+                    </Text>
+                    {filterSelect(
+                      hardwareFilter,
+                      setHardwareFilter,
+                      hardwareOptions,
+                      'Hardware filter'
+                    )}
+                  </Stack>
+                </Table.Th>
+                <Table.Th>Error</Table.Th>
                 <SortableHeader
                   sortKey={'timing'}
                   label={'Timing'}
@@ -599,26 +642,46 @@ export default function Home() {
                   activeColumn={sortCol}
                   direction={sortDir}
                 />
-                <Table.Th>Link</Table.Th>
-                <Table.Th>Candidate</Table.Th>
-                <Table.Th>Reference</Table.Th>
-                <Table.Th>Difference</Table.Th>
+                <Table.Th>
+                  <Stack gap={0}>
+                    <Text inherit style={{ whiteSpace: 'nowrap' }}>
+                      Image
+                    </Text>
+                    <Tooltip label={'Press 1, 2, or 3 to switch the image'} withArrow>
+                      <SegmentedControl
+                        size={'xs'}
+                        fullWidth
+                        aria-label={'Shown image'}
+                        data={ImageTypes}
+                        value={imageType}
+                        onChange={(value) =>
+                          setImageType(
+                            ImageTypes.find((t) => t.value === value)?.value ??
+                              'difference'
+                          )
+                        }
+                      />
+                    </Tooltip>
+                  </Stack>
+                </Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {visibleRecords.map((record) => (
-                <TestRow
-                  key={`${record.application}/${record.group}/${record.name}/${record.hardware}`}
+              {visibleGroups.map((group, i) => (
+                <TestGroupRows
+                  key={`${group.application}/${group.group}/${group.name}`}
+                  group={group}
                   onOpen={setSelectedRecord}
-                  record={record}
-                  repository={repositories.get(record.application) ?? null}
+                  repository={repositories.get(group.application) ?? null}
                   revision={revision}
+                  imageType={imageType}
+                  shaded={i % 2 === 1}
                 />
               ))}
             </Table.Tbody>
           </Table>
         )}
-        {!loading && loadError == null && visibleRecords.length === 0 && (
+        {!loading && loadError == null && visibleGroups.length === 0 && (
           <Center p={'xl'}>
             <Text c={'dimmed'}>No tests match the current filters</Text>
           </Center>

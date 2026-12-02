@@ -254,7 +254,7 @@ export function TestHistory({
                         </Text>
                       </Table.Td>
                     )}
-                    <Table.Td>
+                    <Table.Td ta={'center'}>
                       {nImages > 1 && (
                         <Text size={'xs'} c={'dimmed'}>
                           Image {image}

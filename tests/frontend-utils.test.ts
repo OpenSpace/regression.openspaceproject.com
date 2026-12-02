@@ -5,14 +5,20 @@ import { TestData, TestRecord } from '../frontend/src/types';
 import {
   classifyValues,
   githubIssueUrl,
+  groupRecords,
   imageCount,
   imageError,
-  sortRecords,
+  sortGroups,
   Trend,
   worstImage
 } from '../frontend/src/utils';
 
-function record(name: string, pixelError: number, timeStamp: string): TestRecord {
+function record(
+  name: string,
+  pixelError: number,
+  timeStamp: string,
+  hardware = 'hw'
+): TestRecord {
   const data: TestData = {
     pixelError,
     timing: 1,
@@ -20,53 +26,75 @@ function record(name: string, pixelError: number, timeStamp: string): TestRecord
     timeStamp,
     nErrors: 0
   };
-  return { application: 'openspace', group: 'group', name, hardware: 'hw', data: [data] };
+  return { application: 'openspace', group: 'group', name, hardware, data: [data] };
 }
 
-describe('sortRecords', () => {
-  const records = [
+describe('groupRecords', () => {
+  it('groups the hardware of the same test and sorts them by hardware', () => {
+    const groups = groupRecords([
+      record('b', 0.1, '2026-01-01T00:00:00Z', 'windows'),
+      record('a', 0.2, '2026-01-01T00:00:00Z', 'linux'),
+      record('b', 0.3, '2026-01-01T00:00:00Z', 'linux')
+    ]);
+    expect(groups.map((g) => g.name)).toEqual(['b', 'a']);
+    expect(groups[0]!.records.map((r) => r.hardware)).toEqual(['linux', 'windows']);
+    expect(groups[1]!.records.map((r) => r.hardware)).toEqual(['linux']);
+  });
+
+  it('keeps tests of different applications apart', () => {
+    const other = { ...record('a', 0.1, '2026-01-01T00:00:00Z'), application: 'other' };
+    expect(groupRecords([record('a', 0.1, '2026-01-01T00:00:00Z'), other])).toHaveLength(
+      2
+    );
+  });
+});
+
+describe('sortGroups', () => {
+  const groups = groupRecords([
     record('b', 0.5, '2026-01-02T00:00:00Z'),
-    record('a', 0.1, '2026-01-03T00:00:00Z'),
+    record('a', 0.1, '2026-01-03T00:00:00Z', 'linux'),
+    record('a', 0.7, '2026-01-01T00:00:00Z', 'windows'),
     record('c', 0.5, '2026-01-01T00:00:00Z'),
-    record('a', 0.1, '2026-01-04T00:00:00Z')
-  ];
+    record('d', 0.2, '2026-01-04T00:00:00Z')
+  ]);
 
   it('sorts strings alphabetically in both directions', () => {
-    expect(sortRecords(records, 'name', 'asc').map((r) => r.name)).toEqual([
-      'a',
+    expect(sortGroups(groups, 'name', 'asc').map((g) => g.name)).toEqual([
       'a',
       'b',
-      'c'
+      'c',
+      'd'
     ]);
-    expect(sortRecords(records, 'name', 'desc').map((r) => r.name)).toEqual([
+    expect(sortGroups(groups, 'name', 'desc').map((g) => g.name)).toEqual([
+      'd',
       'c',
       'b',
-      'a',
       'a'
     ]);
   });
 
-  it('sorts numbers numerically and keeps equal values in their original order', () => {
-    expect(sortRecords(records, 'pixelError', 'asc').map((r) => r.name)).toEqual([
-      'a',
-      'a',
+  it('sorts by the largest pixel error and keeps equal values in their original order', () => {
+    expect(sortGroups(groups, 'pixelError', 'asc').map((g) => g.name)).toEqual([
+      'd',
       'b',
-      'c'
+      'c',
+      'a'
     ]);
   });
 
-  it('sorts by timestamp', () => {
-    expect(
-      sortRecords(records, 'timeStamp', 'asc').map((r) =>
-        r.data[0]!.timeStamp.slice(0, 10)
-      )
-    ).toEqual(['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']);
+  it('sorts by the most recent timestamp', () => {
+    expect(sortGroups(groups, 'timeStamp', 'asc').map((g) => g.name)).toEqual([
+      'c',
+      'b',
+      'a',
+      'd'
+    ]);
   });
 
   it('does not change the input', () => {
-    const copy = [...records];
-    sortRecords(records, 'name');
-    expect(records).toEqual(copy);
+    const copy = [...groups];
+    sortGroups(groups, 'name');
+    expect(groups).toEqual(copy);
   });
 });
 

@@ -3,6 +3,7 @@ import {
   type SortColumn,
   type SortDirection,
   type TestData,
+  type TestGroup,
   type TestKey,
   type TestRecord
 } from './types';
@@ -191,29 +192,73 @@ function compareValues(a: string | number, b: string | number): number {
   return String(a).localeCompare(String(b));
 }
 
-export function sortRecords(
-  records: TestRecord[],
+/**
+ * Returns the most recent test run of the `record`, or `undefined` if it has no runs.
+ */
+export function latestRun(record: TestRecord): TestData | undefined {
+  return record.data[record.data.length - 1];
+}
+
+/**
+ * Groups the `records` by their application, group, and name, so that the results of the
+ * same test on different hardware are kept together. The groups are in the order in
+ * which their first record appears and the records of each group are sorted by hardware.
+ */
+export function groupRecords(records: TestRecord[]): TestGroup[] {
+  const groups = new Map<string, TestGroup>();
+  for (const record of records) {
+    const key = JSON.stringify([record.application, record.group, record.name]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        application: record.application,
+        group: record.group,
+        name: record.name,
+        records: []
+      };
+      groups.set(key, group);
+    }
+    group.records.push(record);
+  }
+  for (const group of groups.values()) {
+    group.records.sort((a, b) => compareValues(a.hardware, b.hardware));
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Returns the value of the `group` that is used for sorting by `column`. Values that
+ * differ between the hardware use the one that needs the most attention, that is the
+ * largest pixel error and timing, and the most recent timestamp and its commit.
+ */
+function groupSortValue(group: TestGroup, column: SortColumn): string | number {
+  if (column === 'application' || column === 'group' || column === 'name') {
+    return group[column];
+  }
+  const runs = group.records.map(latestRun).filter((d) => d !== undefined);
+  if (column === 'pixelError' || column === 'timing') {
+    return Math.max(...runs.map((d) => d[column]));
+  }
+  const newest = runs.reduce<TestData | undefined>(
+    (best, d) =>
+      !best || new Date(d.timeStamp).getTime() > new Date(best.timeStamp).getTime()
+        ? d
+        : best,
+    undefined
+  );
+  if (!newest) return column === 'timeStamp' ? 0 : '';
+  return column === 'timeStamp'
+    ? new Date(newest.timeStamp).getTime()
+    : newest.commitHash;
+}
+
+export function sortGroups(
+  groups: TestGroup[],
   column: SortColumn,
   direction: SortDirection = 'asc'
-): TestRecord[] {
+): TestGroup[] {
   const sign = direction === 'asc' ? 1 : -1;
-  return [...records].sort((a, b) => {
-    if (
-      column === 'application' ||
-      column === 'group' ||
-      column === 'name' ||
-      column === 'hardware'
-    ) {
-      return compareValues(a[column], b[column]) * sign;
-    }
-    const aData = a.data[a.data.length - 1];
-    const bData = b.data[b.data.length - 1];
-    if (!aData || !bData) return 0;
-    if (column === 'timeStamp') {
-      const aTime = new Date(aData.timeStamp).getTime();
-      const bTime = new Date(bData.timeStamp).getTime();
-      return compareValues(aTime, bTime) * sign;
-    }
-    return compareValues(aData[column], bData[column]) * sign;
-  });
+  return [...groups].sort(
+    (a, b) => compareValues(groupSortValue(a, column), groupSortValue(b, column)) * sign
+  );
 }
