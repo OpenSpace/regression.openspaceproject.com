@@ -34,8 +34,14 @@ export function ImageThumbnail({
       // The link is as wide as the image so that it follows the text alignment of its cell
       style={{ display: 'inline-block', verticalAlign: 'top', position: 'relative' }}
       onClick={stopPropagation ? (e: React.MouseEvent) => e.stopPropagation() : undefined}
+      // Only the keys that activate the link are stopped, so that the global hotkeys keep
+      // working while the link is focused, for example after opening it with a middle click
       onKeyDown={
-        stopPropagation ? (e: React.KeyboardEvent) => e.stopPropagation() : undefined
+        stopPropagation
+          ? (e: React.KeyboardEvent) => {
+              if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+            }
+          : undefined
       }
     >
       <img

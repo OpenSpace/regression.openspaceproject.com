@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Anchor, Box, Table, Text, Tooltip } from '@mantine/core';
 
 import {
@@ -41,6 +41,12 @@ interface Props {
 const TrendLength = 5;
 
 const ImageWidth = 400;
+
+/**
+ * The time in milliseconds that the mouse has to rest on an image before it switches to
+ * the alternative image
+ */
+const HoverDelay = 250;
 
 /**
  * Returns the color, text, and tooltip describing the pixel error of the last test runs.
@@ -176,6 +182,35 @@ function SharedCell({
 }
 
 /**
+ * A thumbnail that, after the mouse cursor rested on it for a moment, switches from the
+ * candidate or reference image to the difference image, or from the difference image to
+ * the candidate image.
+ */
+function HoverThumbnail(props: React.ComponentProps<typeof ImageThumbnail>) {
+  const [swapped, setSwapped] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const hoverType = props.type === 'difference' ? 'candidate' : 'difference';
+  return (
+    <Box
+      style={{ display: 'inline-block', verticalAlign: 'top' }}
+      onMouseEnter={() => {
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setSwapped(true), HoverDelay);
+      }}
+      onMouseLeave={() => {
+        window.clearTimeout(timer.current);
+        setSwapped(false);
+      }}
+    >
+      <ImageThumbnail {...props} type={swapped ? hoverType : props.type} />
+    </Box>
+  );
+}
+
+/**
  * Shows the results of one test on all hardware. The values that are shared by all
  * hardware span the rows of the group, followed by one row per hardware with its
  * individual results. Clicking on the row of a hardware opens its history and the row of
@@ -269,7 +304,9 @@ export function TestGroupRows({
               target={'_blank'}
               rel={'noopener noreferrer'}
               onClick={(e: React.MouseEvent) => e.stopPropagation()}
-              onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}
+              onKeyDown={(e: React.KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+              }}
             >
               {latest.commitHash.substring(0, 8)}
             </Anchor>
@@ -285,7 +322,7 @@ export function TestGroupRows({
           </Text>
         </Table.Td>
         <Table.Td style={{ width: ImageWidth }}>
-          <ImageThumbnail
+          <HoverThumbnail
             type={imageType}
             test={record}
             timestamp={latest.timeStamp}

@@ -187,14 +187,15 @@ export default function Home() {
   const [imageType, setImageType] = useState<ResultImage>(readStoredImageType);
 
   // The number keys select the image type; the hotkeys are ignored while typing in inputs.
-  // A focused table row is blurred as the key press would otherwise make the browser show
-  // its focus ring
+  // A focused table row or link in the table is blurred as the key press would otherwise
+  // make the browser show its focus ring
   useHotkeys(
     ImageTypes.map((t, i) => [
       String(i + 1),
       () => {
-        if (document.activeElement instanceof HTMLTableRowElement) {
-          document.activeElement.blur();
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.closest('tr')) {
+          active.blur();
         }
         setImageType(t.value);
       }
