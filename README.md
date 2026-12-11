@@ -12,7 +12,7 @@ Important terms to understand the testing results:
 | Reference image | A known, good image that has been vetted as a reference for future images. Any future deviation from this reference image will be considered an error. It is possible to update the reference image to the latest candidate image on the webpage using an administrative password. There is always at least one reference image for each application+group+name+hardware combination, but multiple reference are kept over time, if legitimate changes to the reference image had to be made. |
 | Candidate image | A newly created image that is tested against the current reference image. This test generates a difference image and an error score. |
 | Difference image | An image that shows the pixel differences between the reference image and a candidate image. |
-| Image number | Most tests create a single image, but a test can create up to 8 images. Each of them has its own candidate, reference, and difference image and its own error score, and they are identified by their position, starting at 1. The images of a test can have different sizes (if the application allows that), but each one has to keep its size and position between test runs. The error score of a test run is the largest error score of its images. |
+| Image number | Most tests create a single image, but each test can create up to 8 images. Each of them has its own candidate, reference, and difference image and its own error score, and they are identified by their position, starting at 1. The images of a test can have different sizes (if the application allows that), but each one has to keep its size and position between test runs. The error score of a test run is the largest error score of its images. |
 
 
 ## Backend
