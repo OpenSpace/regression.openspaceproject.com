@@ -76,6 +76,12 @@ async function shutdown(server: http.Server, signal: string) {
 
 export async function main() {
   try {
+    // The server is managed through a shared pm2 installation and can end up running as
+    // any user of the pm2 group, depending on who started the pm2 daemon. Files and
+    // folders have to be writable by the group, or a server running as a different user
+    // cannot add reference images to folders that an earlier server created
+    process.umask(0o002);
+
     loadConfiguration();
 
     // Create the data folder infrastructure
